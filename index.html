@@ -1,0 +1,347 @@
+
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>DD EASY - Loan Management</title>
+<script src="https://www.gstatic.com/firebasejs/10.12.5/firebase-app-compat.js"></script>
+<script src="https://www.gstatic.com/firebasejs/10.12.5/firebase-auth-compat.js"></script>
+<script src="https://www.gstatic.com/firebasejs/10.12.5/firebase-firestore-compat.js"></script>
+<style>
+*{box-sizing:border-box}
+body{margin:0;font-family:Arial;background:#f2f7f3;color:#183d2b}
+header{background:#087b45;color:white;padding:18px;font-size:22px;font-weight:bold}
+header small{display:block;font-size:12px;margin-top:5px}
+main{max-width:850px;margin:auto;padding:15px}
+.card{background:white;border-radius:13px;padding:17px;margin:12px 0;box-shadow:0 2px 9px #00000010}
+h2{font-size:19px;margin:5px 0 15px}
+input,select,button{width:100%;padding:13px;margin:6px 0;border:1px solid #ccd9cf;border-radius:8px;font-size:15px}
+button{background:#087b45;color:white;border:0;font-weight:bold;cursor:pointer}
+button.secondary{background:#e5f3e9;color:#087b45}
+button.danger{background:#b52b2b}
+.tabs{display:grid;grid-template-columns:repeat(3,1fr);gap:7px}
+.tabs button{font-size:12px;padding:12px 4px}
+.stat{display:grid;grid-template-columns:1fr 1fr;gap:10px}
+.stat div{background:#e8f5ec;padding:14px;border-radius:10px}
+.stat strong{display:block;font-size:21px;margin-top:7px}
+.item{border-bottom:1px solid #eee;padding:12px 0}
+.item strong{display:block}
+.muted{color:#718078;font-size:12px}
+.hidden{display:none!important}
+#message{padding:10px;color:#087b45}
+@media(min-width:600px){.stat{grid-template-columns:repeat(4,1fr)}}
+</style>
+</head>
+<body>
+
+<header>DD EASY <small>Loan Management System</small></header>
+
+<main>
+<div id="login" class="card">
+<h2>Admin / Staff Login</h2>
+<input id="email" type="email" placeholder="Email Address">
+<input id="password" type="password" placeholder="Password">
+<button onclick="loginUser()">LOGIN</button>
+<div id="loginMsg"></div>
+</div>
+
+<div id="app" class="hidden">
+<div class="card">
+Welcome, <strong id="userName">User</strong>
+<span id="userRole" class="muted"></span>
+<button class="secondary" onclick="logout()">Logout</button>
+</div>
+
+<div class="stat">
+<div>Customers<strong id="customerCount">0</strong></div>
+<div>Total Loans<strong id="loanCount">0</strong></div>
+<div>Collected<strong id="collected">₹0</strong></div>
+<div>Outstanding<strong id="outstanding">₹0</strong></div>
+</div>
+
+<div class="card">
+<div class="tabs">
+<button onclick="showTab('dashboard')">Home</button>
+<button onclick="showTab('customers')">Customers</button>
+<button onclick="showTab('loans')">Loans</button>
+<button onclick="showTab('payments')">Collection</button>
+<button onclick="showTab('reports')">Reports</button>
+<button onclick="showTab('settings')">Settings</button>
+</div>
+</div>
+
+<section id="dashboard" class="card">
+<h2>Dashboard</h2>
+<p>DD EASY Loan Management</p>
+<div id="recent">Loading records...</div>
+</section>
+
+<section id="customers" class="card hidden">
+<h2>Customer Registration</h2>
+<input id="cname" placeholder="Customer Name">
+<input id="cmobile" type="tel" placeholder="Mobile Number">
+<input id="caddress" placeholder="Full Address">
+<button onclick="addCustomer()">Save Customer</button>
+<input id="customerSearch" placeholder="Search Customer" oninput="renderCustomers()">
+<div id="customerList"></div>
+</section>
+
+<section id="loans" class="card hidden">
+<h2>Create New Loan</h2>
+<select id="loanCustomer"><option value="">Select Customer</option></select>
+<input id="principal" type="number" min="1" placeholder="Loan Amount (₹)">
+<input id="rate" type="number" min="0" step="0.01" placeholder="Interest Rate (%)">
+<select id="frequency">
+<option value="daily">Daily</option>
+<option value="weekly">Weekly</option>
+<option value="monthly">Monthly</option>
+</select>
+<input id="duration" type="number" min="1" placeholder="Number of Installments">
+<p class="muted">Interest is calculated as flat interest on principal for the full loan term.</p>
+<button onclick="addLoan()">Create Loan</button>
+<div id="loanList"></div>
+</section>
+
+<section id="payments" class="card hidden">
+<h2>Payment Collection</h2>
+<select id="paymentLoan"><option value="">Select Loan</option></select>
+<input id="paymentAmount" type="number" min="1" placeholder="Payment Amount (₹)">
+<input id="paymentNote" placeholder="Remarks (optional)">
+<button onclick="addPayment()">Save Payment</button>
+<div id="paymentList"></div>
+</section>
+
+<section id="reports" class="card hidden">
+<h2>Reports</h2>
+<div id="reportData"></div>
+<button onclick="window.print()">Print Report</button>
+</section>
+
+<section id="settings" class="card hidden">
+<h2>Account & Settings</h2>
+<div id="settingsInfo"></div>
+<p class="muted">Admin can manage records. Staff can register customers and collect payments. Only Admin can delete records.</p>
+</section>
+
+<div id="message"></div>
+</div>
+</main>
+
+<script>
+// Firebase configuration: fill from your Firebase Web App settings.
+const firebaseConfig = {
+ apiKey: "YOUR_API_KEY",
+ authDomain: "dd-easy.firebaseapp.com",
+ projectId: "dd-easy",
+ storageBucket: "YOUR_STORAGE_BUCKET",
+ messagingSenderId: "YOUR_MESSAGING_SENDER_ID",
+ appId: "YOUR_APP_ID"
+};
+
+firebase.initializeApp(firebaseConfig);
+const auth = firebase.auth();
+const db = firebase.firestore();
+
+let currentUser = null;
+let userRole = "";
+let customers = [];
+let loans = [];
+let payments = [];
+
+function money(n){
+ return "₹" + Number(n || 0).toLocaleString("en-IN",{maximumFractionDigits:2});
+}
+function msg(t){
+ document.getElementById("message").textContent=t;
+}
+function safe(s){
+ return String(s || "").replace(/[&<>"']/g,c=>({
+ "&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"
+ }[c]));
+}
+function showTab(id){
+ document.querySelectorAll("main section").forEach(x=>x.classList.add("hidden"));
+ document.getElementById(id).classList.remove("hidden");
+ if(id==="reports") renderReports();
+ if(id==="settings") renderSettings();
+}
+async function loginUser(){
+ const email=document.getElementById("email").value.trim();
+ const password=document.getElementById("password").value;
+ const out=document.getElementById("loginMsg");
+ if(!email || !password){out.textContent="Enter email and password";return;}
+ try{
+  await auth.signInWithEmailAndPassword(email,password);
+ }catch(e){out.textContent=e.message;}
+}
+async function logout(){await auth.signOut();}
+auth.onAuthStateChanged(async user=>{
+ if(!user){
+  currentUser=null;
+  document.getElementById("login").classList.remove("hidden");
+  document.getElementById("app").classList.add("hidden");
+  return;
+ }
+ try{
+  const snap=await db.collection("users").doc(user.uid).get();
+  if(!snap.exists) throw new Error("User profile not found in Firestore.");
+  const profile=snap.data();
+  if(!["admin","staff"].includes(String(profile.role || "").toLowerCase()))
+   throw new Error("Account has no valid Admin or Staff role.");
+  currentUser=user;
+  userRole=String(profile.role).toLowerCase();
+  document.getElementById("userName").textContent=profile.name || user.email;
+  document.getElementById("userRole").textContent=" | "+userRole.toUpperCase();
+  document.getElementById("login").classList.add("hidden");
+  document.getElementById("app").classList.remove("hidden");
+  await loadData();
+ }catch(e){
+  document.getElementById("loginMsg").textContent=e.message;
+  await auth.signOut();
+ }
+});
+
+async function loadData(){
+ const [c,l,p]=await Promise.all([
+  db.collection("customers").get(),
+  db.collection("loans").get(),
+  db.collection("payments").get()
+ ]);
+ customers=c.docs.map(d=>({id:d.id,...d.data()}));
+ loans=l.docs.map(d=>({id:d.id,...d.data()}));
+ payments=p.docs.map(d=>({id:d.id,...d.data()}));
+ renderAll();
+}
+function renderAll(){
+ const collected=payments.reduce((s,p)=>s+Number(p.amount||0),0);
+ const outstanding=loans.reduce((s,l)=>s+Math.max(0,Number(l.totalAmount||0)-Number(l.paidAmount||0)),0);
+ document.getElementById("customerCount").textContent=customers.length;
+ document.getElementById("loanCount").textContent=loans.length;
+ document.getElementById("collected").textContent=money(collected);
+ document.getElementById("outstanding").textContent=money(outstanding);
+ document.getElementById("recent").textContent="Total payments recorded: "+payments.length;
+ renderCustomers();
+ renderLoans();
+ renderPaymentOptions();
+}
+async function addCustomer(){
+ const name=document.getElementById("cname").value.trim();
+ const mobile=document.getElementById("cmobile").value.trim();
+ const address=document.getElementById("caddress").value.trim();
+ if(!name||!mobile||!address){msg("Fill all customer details.");return;}
+ if(!/^[0-9]{10}$/.test(mobile)){msg("Enter a valid 10 digit mobile number.");return;}
+ try{
+  await db.collection("customers").add({
+   name,mobile,address,createdAt:firebase.firestore.FieldValue.serverTimestamp(),
+   createdBy:currentUser.uid
+  });
+  document.getElementById("cname").value="";
+  document.getElementById("cmobile").value="";
+  document.getElementById("caddress").value="";
+  await loadData();msg("Customer saved successfully.");
+ }catch(e){msg(e.message);}
+}
+function renderCustomers(){
+ const q=(document.getElementById("customerSearch")?.value||"").toLowerCase();
+ const list=customers.filter(c=>(c.name+" "+c.mobile).toLowerCase().includes(q));
+ document.getElementById("customerList").innerHTML=list.map(c=>
+ `<div class="item"><strong>${safe(c.name)}</strong>${safe(c.mobile)}<br><span class="muted">${safe(c.address)}</span>
+ ${userRole==="admin"?`<button class="danger" onclick="deleteCustomer('${c.id}')">Delete</button>`:""}
+ </div>`).join("") || "No customers yet.";
+ document.getElementById("loanCustomer").innerHTML='<option value="">Select Customer</option>'+
+ customers.map(c=>`<option value="${c.id}">${safe(c.name)} - ${safe(c.mobile)}</option>`).join("");
+}
+async function deleteCustomer(id){
+ if(userRole!=="admin"||!confirm("Delete this customer?"))return;
+ try{await db.collection("customers").doc(id).delete();await loadData();msg("Customer deleted.");}
+ catch(e){msg(e.message);}
+}
+async function addLoan(){
+ const customerId=document.getElementById("loanCustomer").value;
+ const principal=Number(document.getElementById("principal").value);
+ const rate=Number(document.getElementById("rate").value);
+ const frequency=document.getElementById("frequency").value;
+ const duration=Number(document.getElementById("duration").value);
+ const customer=customers.find(c=>c.id===customerId);
+ if(!customer||principal<=0||rate<0||duration<=0){msg("Enter valid loan details.");return;}
+ const interest=principal*rate/100;
+ const totalAmount=principal+interest;
+ try{
+  await db.collection("loans").add({
+   customerId,customerName:customer.name,mobile:customer.mobile,
+   principal,rate,interest,totalAmount,paidAmount:0,
+   frequency,duration,installment:totalAmount/duration,
+   status:"active",
+   createdAt:firebase.firestore.FieldValue.serverTimestamp(),
+   createdBy:currentUser.uid
+  });
+  await loadData();msg("Loan created successfully.");
+ }catch(e){msg(e.message);}
+}
+function renderLoans(){
+ document.getElementById("loanList").innerHTML=loans.map(l=>
+ `<div class="item"><strong>${safe(l.customerName)}</strong>
+ Loan: ${money(l.principal)} | Interest: ${l.rate}%<br>
+ Total: ${money(l.totalAmount)} | Paid: ${money(l.paidAmount)}<br>
+ Due: <b>${money(Math.max(0,l.totalAmount-l.paidAmount))}</b><br>
+ ${safe(l.frequency)} / ${l.duration} installments
+ ${userRole==="admin"?`<button class="danger" onclick="deleteLoan('${l.id}')">Delete Loan</button>`:""}
+ </div>`).join("") || "No loans yet.";
+}
+async function deleteLoan(id){
+ if(userRole!=="admin"||!confirm("Delete this loan?"))return;
+ try{await db.collection("loans").doc(id).delete();await loadData();msg("Loan deleted.");}
+ catch(e){msg(e.message);}
+}
+function renderPaymentOptions(){
+ document.getElementById("paymentLoan").innerHTML='<option value="">Select Loan</option>'+
+ loans.filter(l=>Number(l.totalAmount)>Number(l.paidAmount)).map(l=>
+ `<option value="${l.id}">${safe(l.customerName)} - Due ${money(l.totalAmount-l.paidAmount)}</option>`).join("");
+ document.getElementById("paymentList").innerHTML=payments.slice().reverse().map(p=>
+ `<div class="item"><strong>${safe(p.customerName)}</strong>${money(p.amount)}<br><span class="muted">${safe(p.note||"Payment")}</span></div>`
+ ).join("") || "No payments yet.";
+}
+async function addPayment(){
+ const loanId=document.getElementById("paymentLoan").value;
+ const amount=Number(document.getElementById("paymentAmount").value);
+ const note=document.getElementById("paymentNote").value.trim();
+ const loan=loans.find(l=>l.id===loanId);
+ if(!loan||amount<=0){msg("Select a loan and enter a valid amount.");return;}
+ const due=Number(loan.totalAmount)-Number(loan.paidAmount);
+ if(amount>due){msg("Payment cannot exceed outstanding balance.");return;}
+ try{
+  const batch=db.batch();
+  const loanRef=db.collection("loans").doc(loanId);
+  const paymentRef=db.collection("payments").doc();
+  batch.update(loanRef,{paidAmount:firebase.firestore.FieldValue.increment(amount)});
+  batch.set(paymentRef,{
+   loanId,customerName:loan.customerName,amount,note,
+   receivedBy:currentUser.uid,
+   createdAt:firebase.firestore.FieldValue.serverTimestamp()
+  });
+  await batch.commit();
+  document.getElementById("paymentAmount").value="";
+  document.getElementById("paymentNote").value="";
+  await loadData();msg("Payment saved successfully.");
+ }catch(e){msg(e.message);}
+}
+function renderReports(){
+ const totalPrincipal=loans.reduce((s,l)=>s+Number(l.principal||0),0);
+ const totalInterest=loans.reduce((s,l)=>s+Number(l.interest||0),0);
+ const paid=payments.reduce((s,p)=>s+Number(p.amount||0),0);
+ const due=loans.reduce((s,l)=>s+Math.max(0,Number(l.totalAmount||0)-Number(l.paidAmount||0)),0);
+ document.getElementById("reportData").innerHTML=
+ `<p>Total Customers: <b>${customers.length}</b></p>
+ <p>Total Loan Principal: <b>${money(totalPrincipal)}</b></p>
+ <p>Total Expected Interest: <b>${money(totalInterest)}</b></p>
+ <p>Total Collection: <b>${money(paid)}</b></p>
+ <p>Total Outstanding: <b>${money(due)}</b></p>`;
+}
+function renderSettings(){
+ document.getElementById("settingsInfo").innerHTML=
+ `<p>Email: ${safe(currentUser.email)}</p><p>Role: ${safe(userRole)}</p><p>UID: ${safe(currentUser.uid)}</p>`;
+}
+</script>
+</body>
+</html>
